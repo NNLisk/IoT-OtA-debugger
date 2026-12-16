@@ -26,13 +26,17 @@
 
 #include "esp_zigbee.h"
 #include "ezbee/zha.h"
-
+#include "ezbee/core.h"
 
 static const char *TAG = "TEMPERATURE_SENSOR";
 
 #define ESP_TEMP_SENSOR_MIN_VALUE       (-10) /* Sensor min measured value (degree Celsius) */
 #define ESP_TEMP_SENSOR_MAX_VALUE       (80)  /* Sensor max measured value (degree Celsius) */
 #define ESP_TEMP_SENSOR_UPDATE_INTERVAL (1)   /* Sensor update interval (seconds) */
+
+#define ESP_DATA_CUSTOM_TRACE_ID 0xf8f8
+
+static uint16_t trace_id = 1;
 
 static int16_t zb_temperature_to_s16(float temp) { return (int16_t)(temp * 100); }
 
@@ -46,14 +50,23 @@ static void set_temperature(float temperature)
     esp_zigbee_lock_release();
 }
 
+static void set_trace(uint16_t tr)
+{
+    esp_zigbee_lock_acquire(portMAX_DELAY);
+    ezb_zcl_set_attr_value(ESP_ZIGBEE_HA_TEMPERATURE_SENSOR_EP_ID, EZB_ZCL_CLUSTER_ID_BASIC,
+                           EZB_ZCL_CLUSTER_SERVER, ESP_DATA_CUSTOM_TRACE_ID,
+                           EZB_ZCL_STD_MANUF_CODE, &tr, false);
+    esp_zigbee_lock_release();
+}
+
 static void data_task(void *arg)
 {
     float t = 20.0f;
     while (1) {
         set_temperature(t);
+        set_trace(trace_id);
         t += 0.5f; if (t > 30.0f) t = 20.0f;   // synthetic sawtooth, easy to spot in Homey
-        
-
+        trace_id++;
         
         esp_zigbee_lock_acquire(portMAX_DELAY);
 
@@ -72,7 +85,7 @@ static void data_task(void *arg)
 
         esp_zigbee_lock_release();
         
-        vTaskDelay(pdMS_TO_TICKS(10000));
+        vTaskDelay(pdMS_TO_TICKS(5000));
     }
 }
 
@@ -178,6 +191,9 @@ esp_err_t esp_zigbee_create_zha_temperature_sensor_device(void)
     ezb_zcl_cluster_desc_t basic_desc = {0};
 
     basic_desc = ezb_af_endpoint_get_cluster_desc(ep_desc, EZB_ZCL_CLUSTER_ID_BASIC, EZB_ZCL_CLUSTER_SERVER);
+
+    // trace id
+    ezb_zcl_basic_cluster_desc_add_attr(basic_desc, ESP_DATA_CUSTOM_TRACE_ID, &trace_id);
     ezb_zcl_basic_cluster_desc_add_attr(basic_desc, EZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID, (void *)ESP_MANUFACTURER_NAME);
     ezb_zcl_basic_cluster_desc_add_attr(basic_desc, EZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID, (void *)ESP_MODEL_IDENTIFIER);
 
@@ -204,6 +220,7 @@ static void esp_zigbee_stack_main_task(void *pvParameters)
     esp_zigbee_config_t config = ESP_ZIGBEE_DEFAULT_CONFIG();
 
     ESP_ERROR_CHECK(esp_zigbee_init(&config));
+    ezb_set_tx_power(-15);
 
     ESP_ERROR_CHECK(esp_zigbee_setup_commissioning());
 
